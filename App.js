@@ -1,67 +1,62 @@
-// App.js - Party RPG com SQLite
+// App.js - Party RPG com AsyncStorage
 import React, { useState, useEffect } from "react";
 import {
   SafeAreaView,
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
   FlatList,
   StyleSheet,
   Alert,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import * as SQLite from "expo-sqlite";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+// Importar componentes
+import Header from "./components/Header";
+import AddCharacterForm from "./components/AddCharacterForm";
+import CharacterCard from "./components/CharacterCard";
 
 export default function App() {
   // Estados - variáveis que mudam
   const [characters, setCharacters] = useState([]);
   const [newCharacter, setNewCharacter] = useState("");
-  const [db, setDb] = useState(null);
+  const [nextId, setNextId] = useState(1);
 
-  // Criar tabela e carregar dados quando app iniciar
+  // Carregar dados quando app iniciar
   useEffect(() => {
-    async function initializeDatabase() {
+    async function initializeData() {
       try {
-        const database = await SQLite.openDatabaseAsync("party.db");
-        setDb(database);
-        
-        // Criar tabela se não existir
-        await database.execAsync(`
-          CREATE TABLE IF NOT EXISTS characters (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, 
-            name TEXT, 
-            recruited INTEGER
-          );
-        `);
-        console.log("Tabela criada!");
-        
-        // Verificar se há dados
-        const result = await database.getFirstAsync("SELECT COUNT(*) as count FROM characters");
-        
-        if (result.count === 0) {
-          // Inserir personagens iniciais
-          await database.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["🧙‍♂️ Gandalf o Mago", 0]);
-          await database.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["⚔️ Aragorn o Guerreiro", 1]);
-          await database.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["🏹 Legolas o Arqueiro", 0]);
-        }
-        
-        loadCharacters(database);
+        await loadCharacters();
       } catch (error) {
-        console.error("Erro ao inicializar banco:", error);
+        console.error("Erro ao inicializar dados:", error);
       }
     }
 
-    initializeDatabase();
+    initializeData();
   }, []);
 
-  // Carregar personagens do banco
-  async function loadCharacters(database = db) {
-    if (!database) return;
-    
+  // Carregar personagens do AsyncStorage
+  async function loadCharacters() {
     try {
-      const result = await database.getAllAsync("SELECT * FROM characters ORDER BY id DESC");
-      setCharacters(result);
+      const storedCharacters = await AsyncStorage.getItem("characters");
+      const storedNextId = await AsyncStorage.getItem("nextId");
+      
+      if (storedCharacters) {
+        setCharacters(JSON.parse(storedCharacters));
+      } else {
+        // Inserir personagens iniciais se não existirem
+        const initialCharacters = [
+          { id: 1, name: "🧙‍♂️ Gandalf o Mago", recruited: 0 },
+          { id: 2, name: "⚔️ Aragorn o Guerreiro", recruited: 1 },
+          { id: 3, name: "🏹 Legolas o Arqueiro", recruited: 0 }
+        ];
+        setCharacters(initialCharacters);
+        await AsyncStorage.setItem("characters", JSON.stringify(initialCharacters));
+        await AsyncStorage.setItem("nextId", "4");
+        setNextId(4);
+      }
+      
+      if (storedNextId) {
+        setNextId(parseInt(storedNextId));
+      }
     } catch (error) {
       console.error("Erro ao carregar personagens:", error);
     }
@@ -69,12 +64,24 @@ export default function App() {
 
   // Adicionar novo personagem à party
   async function addCharacter() {
-    if (newCharacter === "" || !db) return; // Se estiver vazio, não adicionar
+    if (newCharacter === "") return; // Se estiver vazio, não adicionar
     
     try {
-      await db.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", [newCharacter, 0]);
-      console.log("Personagem salvo no banco!");
-      loadCharacters(); // Recarregar lista do banco
+      const newChar = {
+        id: nextId,
+        name: newCharacter,
+        recruited: 0
+      };
+      
+      const updatedCharacters = [newChar, ...characters];
+      setCharacters(updatedCharacters);
+      setNextId(nextId + 1);
+      
+      // Salvar no AsyncStorage
+      await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
+      await AsyncStorage.setItem("nextId", (nextId + 1).toString());
+      
+      console.log("Personagem salvo!");
       setNewCharacter(""); // Limpar campo
     } catch (error) {
       console.error("Erro ao adicionar personagem:", error);
@@ -83,14 +90,19 @@ export default function App() {
 
   // Recrutar/dispensar personagem
   async function toggleRecruit(character) {
-    if (!db) return;
-    
     const newStatus = character.recruited ? 0 : 1;
     
     try {
-      await db.runAsync("UPDATE characters SET recruited = ? WHERE id = ?", [newStatus, character.id]);
-      console.log("Status atualizado no banco!");
-      loadCharacters(); // Recarregar lista do banco
+      const updatedCharacters = characters.map(char =>
+        char.id === character.id ? { ...char, recruited: newStatus } : char
+      );
+      
+      setCharacters(updatedCharacters);
+      
+      // Salvar no AsyncStorage
+      await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
+      
+      console.log("Status atualizado!");
     } catch (error) {
       console.error("Erro ao atualizar status:", error);
     }
@@ -103,12 +115,14 @@ export default function App() {
       { 
         text: "Sim", 
         onPress: async () => {
-          if (!db) return;
-          
           try {
-            await db.runAsync("DELETE FROM characters WHERE id = ?", [character.id]);
-            console.log("Personagem removido do banco!");
-            loadCharacters(); // Recarregar lista do banco
+            const updatedCharacters = characters.filter(char => char.id !== character.id);
+            setCharacters(updatedCharacters);
+            
+            // Salvar no AsyncStorage
+            await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
+            
+            console.log("Personagem removido!");
           } catch (error) {
             console.error("Erro ao remover personagem:", error);
           }
@@ -120,41 +134,27 @@ export default function App() {
   // Como mostrar cada personagem
   function renderCharacter({ item }) {
     return (
-      <TouchableOpacity
-        style={[styles.character, item.recruited && styles.characterRecruited]}
-        onPress={() => toggleRecruit(item)}
-        onLongPress={() => removeCharacter(item)}
-      >
-        <Text style={[styles.characterText, item.recruited && styles.characterRecruitedText]}>
-          {item.name}
-        </Text>
-        <Text style={styles.status}>
-          {item.recruited ? "⭐" : "💤"}
-        </Text>
-      </TouchableOpacity>
+      <CharacterCard
+        character={item}
+        onToggleRecruit={toggleRecruit}
+        onRemove={removeCharacter}
+      />
     );
   }
 
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
-      {/* Título */}
-      <Text style={styles.title}>🏰 Minha Party RPG</Text>
-      <Text style={styles.subtitle}>⭐ Recrutado • 💤 Disponível • Segure para remover</Text>
+      
+      {/* Header com título e subtítulo */}
+      <Header />
 
-      {/* Adicionar novo personagem */}
-      <View style={styles.inputRow}>
-        <TextInput
-          style={styles.input}
-          placeholder="🎭 Nome do novo personagem..."
-          value={newCharacter}
-          onChangeText={setNewCharacter}
-          onSubmitEditing={addCharacter}
-        />
-        <TouchableOpacity style={styles.button} onPress={addCharacter}>
-          <Text style={styles.buttonText}>⚔️</Text>
-        </TouchableOpacity>
-      </View>
+      {/* Formulário para adicionar novo personagem */}
+      <AddCharacterForm
+        newCharacter={newCharacter}
+        onChangeText={setNewCharacter}
+        onAddCharacter={addCharacter}
+      />
 
       {/* Lista de personagens */}
       <FlatList
@@ -167,7 +167,7 @@ export default function App() {
   );
 }
 
-// Estilos simples
+// Estilos principais do App
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -176,80 +176,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 20,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    textAlign: "center",
-    marginBottom: 8,
-    color: "#E69A28", // Dourado D&D oficial
-  },
-  subtitle: {
-    fontSize: 12,
-    textAlign: "center",
-    marginBottom: 20,
-    color: "#C5282F", // Vermelho D&D
-  },
-  inputRow: {
-    flexDirection: "row",
-    marginBottom: 20,
-  },
-  input: {
-    flex: 1,
-    borderWidth: 2,
-    borderColor: "#E69A28", // Dourado D&D
-    borderRadius: 8,
-    padding: 12,
-    backgroundColor: "#F4E4BC", // Pergaminho D&D
-    color: "#1A0E0A",
-    fontSize: 16,
-  },
-  button: {
-    backgroundColor: "#C5282F", // Vermelho D&D oficial
-    padding: 12,
-    borderRadius: 8,
-    marginLeft: 10,
-    justifyContent: "center",
-    alignItems: "center",
-    width: 50,
-    borderWidth: 2,
-    borderColor: "#E69A28", // Borda dourada D&D
-  },
-  buttonText: {
-    color: "#E69A28", // Dourado D&D
-    fontSize: 18,
-    fontWeight: "bold",
-  },
   list: {
     flex: 1,
-  },
-  character: {
-    backgroundColor: "#2C1810", // Marrom D&D
-    padding: 15,
-    borderRadius: 8,
-    marginBottom: 10,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    borderWidth: 1,
-    borderColor: "#58180D", // Vermelho escuro D&D
-  },
-  characterRecruited: {
-    backgroundColor: "#58180D", // Vermelho escuro D&D para recrutado
-    borderColor: "#E69A28", // Dourado D&D
-    borderWidth: 2,
-  },
-  characterText: {
-    flex: 1,
-    fontSize: 16,
-    color: "#F4E4BC", // Pergaminho D&D
-    fontWeight: "500",
-  },
-  characterRecruitedText: {
-    color: "#E69A28", // Dourado D&D para recrutados
-    fontWeight: "bold",
-  },
-  status: {
-    fontSize: 20,
-    marginLeft: 10,
   },
 });
