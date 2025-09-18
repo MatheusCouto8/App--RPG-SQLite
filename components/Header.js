@@ -22,9 +22,8 @@ export default function Header() {
           </View>
         </View>
         <View style={styles.subtitleContainer}>
-          <MaterialIcons name="info" size={16} color="#D1A6D0" />
           <Text style={styles.subtitle}>
-            ✨ Recrute heróis tocando nos cards • ⭐ Geralmente party ativa • 🗑️ Delete permanentemente
+           ⭐ • Recrute heróis tocando nos cards • ⭐ 
           </Text>
         </View>
       </LinearGradient>
