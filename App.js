@@ -4,21 +4,41 @@ import {
   SafeAreaView,
   FlatList,
   StyleSheet,
-  Alert,
+  LayoutAnimation,
+  UIManager,
+  Platform,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import Toast from "react-native-toast-message";
 
 // Importar componentes
 import Header from "./components/Header";
 import AddCharacterForm from "./components/AddCharacterForm";
 import CharacterCard from "./components/CharacterCard";
+import ConfirmationModal from "./components/ConfirmationModal";
+import CharacterFilter, { FILTERS } from "./components/CharacterFilter";
+
+// Habilitar LayoutAnimation no Android
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 export default function App() {
   // Estados - variáveis que mudam
   const [characters, setCharacters] = useState([]);
   const [newCharacter, setNewCharacter] = useState("");
   const [nextId, setNextId] = useState(1);
+  const [currentFilter, setCurrentFilter] = useState(FILTERS.ALL);
+  
+  // Estados do modal
+  const [modalConfig, setModalConfig] = useState({
+    visible: false,
+    type: "default",
+    title: "",
+    message: "",
+    onConfirm: () => {},
+  });
 
   // Carregar dados quando app iniciar
   useEffect(() => {
@@ -27,11 +47,60 @@ export default function App() {
         await loadCharacters();
       } catch (error) {
         console.error("Erro ao inicializar dados:", error);
+        showToast("error", "Erro", "Falha ao carregar personagens");
       }
     }
 
     initializeData();
   }, []);
+
+  // Função para mostrar toast
+  const showToast = (type, text1, text2) => {
+    Toast.show({
+      type,
+      text1,
+      text2,
+      visibilityTime: 3000,
+      autoHide: true,
+      position: "top",
+      topOffset: 60,
+    });
+  };
+
+  // Função para aplicar animação
+  const applyLayoutAnimation = () => {
+    LayoutAnimation.configureNext({
+      duration: 300,
+      create: {
+        type: LayoutAnimation.Types.easeInEaseOut,
+        property: LayoutAnimation.Properties.opacity,
+      },
+      update: {
+        type: LayoutAnimation.Types.easeInEaseOut,
+      },
+      delete: {
+        type: LayoutAnimation.Types.easeInEaseOut,
+        property: LayoutAnimation.Properties.opacity,
+      },
+    });
+  };
+
+  // Filtrar personagens
+  const getFilteredCharacters = () => {
+    switch (currentFilter) {
+      case FILTERS.RECRUITED:
+        return characters.filter(char => char.recruited === 1);
+      case FILTERS.AVAILABLE:
+        return characters.filter(char => char.recruited === 0);
+      default:
+        return characters;
+    }
+  };
+
+  // Fechar modal
+  const closeModal = () => {
+    setModalConfig(prev => ({ ...prev, visible: false }));
+  };
 
   // Carregar personagens do AsyncStorage
   async function loadCharacters() {
@@ -63,13 +132,38 @@ export default function App() {
   }
 
   // Adicionar novo personagem à party
-  async function addCharacter() {
-    if (newCharacter === "") return; // Se estiver vazio, não adicionar
+  function handleAddCharacter() {
+    if (newCharacter.trim() === "") {
+      showToast("error", "Campo vazio", "Digite o nome do personagem");
+      return;
+    }
+
+    // Verificar se já existe
+    const exists = characters.some(char => 
+      char.name.toLowerCase().trim() === newCharacter.toLowerCase().trim()
+    );
     
+    if (exists) {
+      showToast("error", "Personagem já existe", "Este nome já está em uso");
+      return;
+    }
+
+    setModalConfig({
+      visible: true,
+      type: "success",
+      title: "Adicionar Personagem",
+      message: `Confirma a adição de "${newCharacter}" à sua party?`,
+      onConfirm: confirmAddCharacter,
+    });
+  }
+
+  async function confirmAddCharacter() {
     try {
+      applyLayoutAnimation();
+      
       const newChar = {
         id: nextId,
-        name: newCharacter,
+        name: newCharacter.trim(),
         recruited: 0
       };
       
@@ -81,18 +175,22 @@ export default function App() {
       await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
       await AsyncStorage.setItem("nextId", (nextId + 1).toString());
       
-      console.log("Personagem salvo!");
       setNewCharacter(""); // Limpar campo
+      closeModal();
+      
+      showToast("success", "Personagem adicionado!", `${newChar.name} foi adicionado à party`);
     } catch (error) {
       console.error("Erro ao adicionar personagem:", error);
+      showToast("error", "Erro", "Falha ao adicionar personagem");
     }
   }
 
   // Recrutar/dispensar personagem
   async function toggleRecruit(character) {
-    const newStatus = character.recruited ? 0 : 1;
-    
     try {
+      applyLayoutAnimation();
+      
+      const newStatus = character.recruited ? 0 : 1;
       const updatedCharacters = characters.map(char =>
         char.id === character.id ? { ...char, recruited: newStatus } : char
       );
@@ -102,33 +200,45 @@ export default function App() {
       // Salvar no AsyncStorage
       await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
       
-      console.log("Status atualizado!");
+      const actionText = newStatus ? "recrutado" : "dispensado";
+      const toastType = newStatus ? "success" : "info";
+      
+      showToast(toastType, `${character.name} ${actionText}!`, 
+        newStatus ? "Agora faz parte da party" : "Removido da party ativa"
+      );
     } catch (error) {
       console.error("Erro ao atualizar status:", error);
+      showToast("error", "Erro", "Falha ao alterar status do personagem");
     }
   }
 
   // Remover personagem da party
   function removeCharacter(character) {
-    Alert.alert("Remover Personagem", `Remover "${character.name}" da party?`, [
-      { text: "Não" },
-      { 
-        text: "Sim", 
-        onPress: async () => {
-          try {
-            const updatedCharacters = characters.filter(char => char.id !== character.id);
-            setCharacters(updatedCharacters);
-            
-            // Salvar no AsyncStorage
-            await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
-            
-            console.log("Personagem removido!");
-          } catch (error) {
-            console.error("Erro ao remover personagem:", error);
-          }
-        }
-      }
-    ]);
+    setModalConfig({
+      visible: true,
+      type: "danger",
+      title: "Remover Personagem",
+      message: `Tem certeza que deseja remover "${character.name}" permanentemente? Esta ação não pode ser desfeita.`,
+      onConfirm: () => confirmRemoveCharacter(character),
+    });
+  }
+
+  async function confirmRemoveCharacter(character) {
+    try {
+      applyLayoutAnimation();
+      
+      const updatedCharacters = characters.filter(char => char.id !== character.id);
+      setCharacters(updatedCharacters);
+      
+      // Salvar no AsyncStorage
+      await AsyncStorage.setItem("characters", JSON.stringify(updatedCharacters));
+      
+      closeModal();
+      showToast("info", "Personagem removido", `${character.name} foi removido da party`);
+    } catch (error) {
+      console.error("Erro ao remover personagem:", error);
+      showToast("error", "Erro", "Falha ao remover personagem");
+    }
   }
 
   // Como mostrar cada personagem
@@ -144,7 +254,7 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar style="dark" />
+      <StatusBar style="light" />
       
       {/* Header com título e subtítulo */}
       <Header />
@@ -153,16 +263,36 @@ export default function App() {
       <AddCharacterForm
         newCharacter={newCharacter}
         onChangeText={setNewCharacter}
-        onAddCharacter={addCharacter}
+        onAddCharacter={handleAddCharacter}
+      />
+
+      {/* Filtro de personagens */}
+      <CharacterFilter
+        currentFilter={currentFilter}
+        onFilterChange={setCurrentFilter}
       />
 
       {/* Lista de personagens */}
       <FlatList
-        data={characters}
+        data={getFilteredCharacters()}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderCharacter}
         style={styles.list}
+        showsVerticalScrollIndicator={false}
       />
+
+      {/* Modal de confirmação */}
+      <ConfirmationModal
+        visible={modalConfig.visible}
+        type={modalConfig.type}
+        title={modalConfig.title}
+        message={modalConfig.message}
+        onClose={closeModal}
+        onConfirm={modalConfig.onConfirm}
+      />
+
+      {/* Toast messages */}
+      <Toast />
     </SafeAreaView>
   );
 }
@@ -171,8 +301,8 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#1A0E0A", // Vermelho D&D muito escuro
-    paddingTop: 50, // Espaço para status bar
+    backgroundColor: "#4B0082", // Roxo Escuro (Base, Mistério)
+    paddingTop: 50,
     paddingHorizontal: 20,
     paddingBottom: 20,
   },
